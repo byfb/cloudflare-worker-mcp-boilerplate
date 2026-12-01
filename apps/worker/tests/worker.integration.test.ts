@@ -11,6 +11,10 @@ const secret = 'test-secret-0123456789abcdef0123456789abcdef'
 const issuer = 'https://team.cloudflareaccess.com'
 const browserAudience = 'app-audience'
 const now = 1_800_000_000
+const execProfile = (input: Record<string, unknown>) => ({
+  name: 'exec', arguments: { command: `call get_user_profile ${JSON.stringify(input)}` },
+})
+const directProfile = (input: Record<string, unknown>) => ({ name: 'get_user_profile', arguments: input })
 let database: ReturnType<typeof createTestDatabase>
 let env: WorkerEnv
 let access: WorkerAccessRuntime
@@ -101,13 +105,16 @@ describe('fresh application', () => {
   it.each([
     { name: 'shared defaults', mcpAudience: undefined, mcpOrigin: undefined },
     { name: 'legacy initialize-only client', mcpAudience: undefined, mcpOrigin: undefined, legacy: true },
-    { name: 'explicit shared settings', mcpAudience: browserAudience, mcpOrigin: origin },
+    { name: 'explicit shared settings', mcpAudience: browserAudience, mcpOrigin: origin, codeMode: true },
     { name: 'separate audience', mcpAudience: 'mcp-audience', mcpOrigin: undefined },
     { name: 'separate origin', mcpAudience: undefined, mcpOrigin: 'https://mcp.example.com' },
-    { name: 'separate audience and origin', mcpAudience: 'mcp-audience', mcpOrigin: 'https://mcp.example.com' },
-  ])('links an identity, calls MCP, and enforces disconnect with $name', async ({ mcpAudience, mcpOrigin, legacy }) => {
+    { name: 'separate audience and origin', mcpAudience: 'mcp-audience', mcpOrigin: 'https://mcp.example.com', codeMode: 'true' },
+    { name: 'direct tools', codeMode: false, profileCall: directProfile },
+    { name: 'direct tools on a legacy client', codeMode: 'false', profileCall: directProfile, legacy: true },
+  ])('links an identity, calls MCP, and enforces disconnect with $name', async ({ mcpAudience, mcpOrigin, legacy, codeMode, profileCall = execProfile }) => {
     if (mcpAudience !== undefined) env.ACCESS_MCP_AUDIENCE = mcpAudience
     if (mcpOrigin !== undefined) env.MCP_ORIGIN = mcpOrigin
+    env.MCP_CODE_MODE = codeMode
     const browserAssertion = await assertion(browserAudience)
     const mcpAssertion = await assertion(mcpAudience ?? browserAudience)
     const mcpUrl = new URL('/mcp', mcpOrigin ?? origin)
@@ -120,29 +127,46 @@ describe('fresh application', () => {
     const { user, cookie } = account
     const headers = await linkAccount(account, browserAssertion)
     const client = new Client({ name: 'test-client', version: '1.0.0' }, { versionNegotiation: { mode: legacy ? 'legacy' : 'auto' } })
+    const mcpAudit = { record: vi.fn() }
     const transport = new StreamableHTTPClientTransport(mcpUrl, {
       fetch: async (url, init) => {
         const req = new Request(url, init)
         req.headers.set('Host', mcpUrl.host)
         req.headers.set('Cf-Access-Jwt-Assertion', mcpAssertion)
-        return handleWorkerRequest(req, env, () => {}, { accessRuntime: access, mcpAudit: { record() {} } })
+        return handleWorkerRequest(req, env, () => {}, { accessRuntime: access, mcpAudit })
       },
     })
     await client.connect(transport)
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['exec'])
-      const result = await client.callTool({ name: 'exec', arguments: { command: 'call get_user_profile {}' } })
+      const activeCall = profileCall({})
+      const { tools } = await client.listTools()
+      expect(tools).toEqual([expect.objectContaining({
+        name: activeCall.name,
+        inputSchema: expect.objectContaining({ type: 'object', additionalProperties: false }),
+        annotations: expect.objectContaining({ readOnlyHint: true }),
+      })])
+      const result = await client.callTool(activeCall)
       expect(result.isError).not.toBe(true)
       expect(result.structuredContent).toEqual({ username: 'member' })
+      expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'tools/call', tool: 'get_user_profile', outcome: 'success',
+      }))
       const clients = await (await request('/api/mcp-connections', { headers: { Cookie: cookie } })).json() as { connections: { client_key: string; tool_call_count: number }[] }
       expect(clients.connections).toHaveLength(legacy ? 2 : 1)
       const key = 'test-client'
       expect(clients.connections).toContainEqual(expect.objectContaining({
         client_key: legacy ? 'mcp:unreported' : key, tool_call_count: 1,
       }))
+      expect((await client.callTool(profileCall({ user_id: 'another-account' }))).isError).toBe(true)
+      expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'tools/call', tool: 'get_user_profile', outcome: 'client_error',
+      }))
+      const inactiveCall = activeCall.name === 'exec' ? directProfile({}) : execProfile({})
+      await expect(client.callTool(inactiveCall)).rejects.toThrow(/not found/i)
       const disconnected = await request('/api/mcp-connections', { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ client_key: key, enabled: false }) })
       expect(disconnected.status).toBe(200)
       await expect(client.listTools()).rejects.toThrow(/mcp_connection_revoked/)
+      await expect(client.callTool(activeCall)).rejects.toThrow(/mcp_connection_revoked/)
       const removed = await request('/api/mcp-connections', { method: 'DELETE', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ client_key: key }) })
       expect(removed.status).toBe(204)
     } finally { await client.close() }
@@ -150,7 +174,12 @@ describe('fresh application', () => {
     expect(database.sqlite.prepare('SELECT count(*) AS n FROM auth_identities').get()?.n).toBe(0)
   })
 
-  it('lists the default tool on the 2026 protocol when the client omits its name', async () => {
+  it.each([
+    { codeMode: undefined, status: 200, body: { result: { tools: [{ name: 'exec' }] } } },
+    { codeMode: false, status: 200, body: { result: { tools: [{ name: 'get_user_profile' }] } } },
+    { codeMode: 'typo', status: 500, body: { code: 'server_misconfigured', message: 'MCP_CODE_MODE must be true or false' } },
+  ])('handles discovery for an unnamed 2026 client with MCP_CODE_MODE=$codeMode', async ({ codeMode, status, body }) => {
+    env.MCP_CODE_MODE = codeMode
     const token = await assertion(browserAudience)
     await linkAccount(await register(), token)
     const response = await request('/mcp', {
@@ -165,8 +194,8 @@ describe('fresh application', () => {
         'io.modelcontextprotocol/clientCapabilities': {},
       } } }),
     })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ result: { tools: [expect.objectContaining({ name: 'exec' })] } })
+    expect(response.status).toBe(status)
+    expect(await response.json()).toMatchObject(body)
   })
 
   it.each([undefined, 'mcp-audience'])('rejects invalid MCP authentication before D1 with audience override %s', async (mcpAudience) => {

@@ -50,9 +50,10 @@ Add these non-secret values to root `wrangler.toml` under `[vars]`:
 | `ACCESS_JWKS_URL` | The issuer's `/cdn-cgi/access/certs` endpoint |
 | `ACCESS_BROWSER_AUDIENCE` | Access application audience used by the browser and, by default, MCP |
 | `ACCESS_MCP_AUDIENCE` | Optional MCP Access application audience; defaults to `ACCESS_BROWSER_AUDIENCE` if omitted |
+| `MCP_CODE_MODE` | Use `true` (default) for the `exec` tool or `false` to list operations as individual tools |
 
-Both overrides may explicitly equal their browser values. Set `MCP_ORIGIN` only
-when using another origin, and `ACCESS_MCP_AUDIENCE` when using another Access
+`MCP_ORIGIN` and `ACCESS_MCP_AUDIENCE` may explicitly equal their browser values.
+Set `MCP_ORIGIN` only when using another origin, and `ACCESS_MCP_AUDIENCE` when using another Access
 application. They can be overridden independently. For separate hostnames, add
 the MCP custom-domain route and cover the entire MCP hostname with its Access
 application and Managed OAuth. If applications share a hostname but use separate
@@ -79,12 +80,29 @@ and other unprotected hostname routes as part of that deployment's routing polic
    (or `<MCP_ORIGIN>/mcp` when overriding the origin).
    The Worker verifies the edge-provided `Cf-Access-Jwt-Assertion`, resolves the
    already linked account, then applies connection authorization.
-4. Run `exec` with `tools`, then `call get_user_profile {}`.
+4. List the tools and read your profile using the configured mode below.
 
 The Worker does not implement an OAuth authorization server. Access owns
 discovery and login at the edge. An opaque bearer token alone is not accepted
 as a Worker identity. Without that edge setup, `/.well-known/*` returns 404;
 it must not return an Astro document.
+
+## MCP tool modes
+
+Set `MCP_CODE_MODE` under `[vars]` in the root `wrangler.toml` and redeploy.
+The setting applies to every client at `/mcp`. Clients that cache tools can
+refresh their tool list or reconnect after a change.
+
+| `MCP_CODE_MODE` | What `tools/list` returns | How to read your username |
+| --- | --- | --- |
+| `true` or omitted | `exec` | Call `exec` with `{"command":"call get_user_profile {}"}` |
+| `false` | Each operation, currently `get_user_profile` | Call `get_user_profile` with `{}` |
+
+Each operation uses the same account permissions, input schema, timeout, and result
+size limit in either mode.
+The Worker accepts boolean values and the strings `"true"` and `"false"`.
+An invalid setting returns a configuration error. To try direct tools with the
+local fixture, run `pnpm run dev:mcp --var MCP_CODE_MODE:false`.
 
 ## Client contract
 
@@ -122,15 +140,17 @@ Manage OAuth grants separately in the provider.
 
 ## Add an MCP operation
 
-1. Add its strict input schema, name, and discovery metadata to
-   `apps/worker/src/app/mcp/contracts.ts`.
+1. Add its name, strict input schema, discovery metadata, and tool annotations to
+   `MCP_OPERATION_CONTRACTS` in `apps/worker/src/app/mcp/contracts.ts`.
+   Both modes use this catalog.
 2. Add a narrow capability in `types.ts`, wired from its owning module in the
    Worker composition root. Keep repository access out of the MCP adapter.
 3. Dispatch the operation in `server.ts` and explicitly select public output
    fields. Pass the request-bound user ID and cancellation signal to the capability.
-4. Update `MCP_EXEC_ANNOTATIONS` if any operation can write data, and document
-   retry/idempotency behavior. These hints describe the whole `exec` catalog.
-5. Test rejected input, account isolation, cancellation, and result bounds.
+4. Update the annotations on `MCP_EXEC_TOOL_CONTRACT` if any operation can write
+   data, and document retry/idempotency behavior. These hints describe the whole `exec` catalog.
+5. Test discovery and calls in both modes, rejected input, account isolation,
+   cancellation, and result bounds.
 
 The command grammar is an allowlist, not shell execution. Requests are limited to
 64 KiB, commands to 16 KiB, results to 256 KiB, and tools to 10 seconds. Request

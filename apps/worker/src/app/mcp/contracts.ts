@@ -7,11 +7,12 @@ export const MCP_MAX_EXEC_COMMAND_BYTES = 16 * 1024
 export const MCP_MAX_EXEC_SEARCH_BYTES = 256
 export const MCP_MAX_EXEC_SCHEMA_PATH_BYTES = 256
 
-export const MCP_TOOL_NAMES = ['exec'] as const
-export type McpToolName = (typeof MCP_TOOL_NAMES)[number]
-export const MCP_OPERATION_NAMES = ['get_user_profile'] as const
-export type McpOperationName = (typeof MCP_OPERATION_NAMES)[number]
-export type McpAuditToolName = McpToolName | McpOperationName
+const readOnlyAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const
 
 export const getUserProfileInputSchema = z.strictObject({})
 export const MCP_OPERATION_CONTRACTS = [{
@@ -19,7 +20,10 @@ export const MCP_OPERATION_CONTRACTS = [{
   title: 'Get current profile',
   description: 'Read the authenticated account’s username. No account selector is accepted.',
   inputSchema: getUserProfileInputSchema,
+  annotations: readOnlyAnnotations,
 }] as const
+export type McpOperationName = (typeof MCP_OPERATION_CONTRACTS)[number]['name']
+export const MCP_OPERATION_NAMES: readonly McpOperationName[] = MCP_OPERATION_CONTRACTS.map(({ name }) => name)
 
 export const MCP_EXEC_TOOL_CONTRACT = {
   name: 'exec',
@@ -31,12 +35,9 @@ export const MCP_EXEC_TOOL_CONTRACT = {
       'Command exceeds the UTF-8 byte limit',
     ),
   }),
+  // Review these hints whenever a write operation is added to the catalog.
+  annotations: readOnlyAnnotations,
 } as const
 
-// Review these hints whenever a write operation is added to the catalog.
-export const MCP_EXEC_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const
+export const MCP_TOOL_NAMES = [MCP_EXEC_TOOL_CONTRACT.name, ...MCP_OPERATION_NAMES] as const
+export type McpToolName = (typeof MCP_TOOL_NAMES)[number]

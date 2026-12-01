@@ -49,7 +49,7 @@ test('resolves the monorepo entrypoint, web package, and owned migrations from g
 
 test('keeps routing, Access settings, and other bindings while overriding the database name', () => {
   const template = parse(source)
-  template.vars = { APP_ORIGIN: 'https://app.example.com', ACCESS_BROWSER_AUDIENCE: 'app-audience' }
+  template.vars = { APP_ORIGIN: 'https://app.example.com', ACCESS_BROWSER_AUDIENCE: 'app-audience', MCP_CODE_MODE: false }
   template.routes = [{ pattern: 'app.example.com', custom_domain: true }]
   template.workers_dev = false
   template.preview_urls = false
@@ -154,7 +154,10 @@ const infrastructure = {
 
 test('uses Terraform results and protects all public routes without copying runtime secrets', () => {
   const template = parse(source)
-  template.vars = { OTHER: 'preserved', MCP_ORIGIN: 'https://old.example.com', ACCESS_MCP_AUDIENCE: 'old-audience' }
+  template.vars = {
+    OTHER: 'preserved', MCP_CODE_MODE: false,
+    MCP_ORIGIN: 'https://old.example.com', ACCESS_MCP_AUDIENCE: 'old-audience',
+  }
   template.routes = [{ pattern: 'unprotected.example.com', custom_domain: true }]
   const { config, secrets } = prepareDeployment(stringify(template), { ...env, CLOUDFLARE_D1_DATABASE_ID: '' }, infrastructure)
 
@@ -165,6 +168,7 @@ test('uses Terraform results and protects all public routes without copying runt
   assert.equal(config.preview_urls, false)
   assert.deepEqual(config.vars, {
     OTHER: 'preserved',
+    MCP_CODE_MODE: false,
     APP_ORIGIN: 'https://app.example.com',
     ACCESS_ISSUER: 'https://example-team.cloudflareaccess.com',
     ACCESS_JWKS_URL: 'https://example-team.cloudflareaccess.com/cdn-cgi/access/certs',

@@ -1,9 +1,8 @@
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import {
-  getUserProfileInputSchema, MCP_EXEC_ANNOTATIONS, MCP_EXEC_TOOL_CONTRACT,
-  MCP_ROUTE, MCP_TOOL_NAMES,
-  type McpAuditToolName, type McpOperationName, type McpToolName,
+  getUserProfileInputSchema, MCP_EXEC_TOOL_CONTRACT, MCP_OPERATION_CONTRACTS,
+  MCP_ROUTE, MCP_TOOL_NAMES, type McpOperationName, type McpToolName,
 } from "./contracts";
 import {
   auditToolForExecCommand,
@@ -24,7 +23,6 @@ import type {
   McpAuditErrorClass,
   McpAuditOutcome,
   McpAuditSink,
-  McpCapabilities,
   McpRequestDependencies,
 } from "./types";
 import {
@@ -48,13 +46,6 @@ export function safeAudit(
   }
 }
 
-function sanitizedToolName(value: unknown): McpToolName | undefined {
-  if (typeof value !== "string") return undefined;
-  return (MCP_TOOL_NAMES as readonly string[]).includes(value)
-    ? value as McpToolName
-    : undefined;
-}
-
 function parsedToolsCallMetadata(value: unknown): { readonly tool?: McpToolName } | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const body = value as Record<string, unknown>;
@@ -63,9 +54,8 @@ function parsedToolsCallMetadata(value: unknown): { readonly tool?: McpToolName 
   if (typeof params !== "object" || params === null || Array.isArray(params)) {
     return {};
   }
-  return {
-    tool: sanitizedToolName((params as Record<string, unknown>).name),
-  };
+  const requestedName = (params as Record<string, unknown>).name;
+  return { tool: MCP_TOOL_NAMES.find((name) => name === requestedName) };
 }
 
 async function runWithToolTimeout<T>(
@@ -122,18 +112,15 @@ async function runWithToolTimeout<T>(
 }
 
 function createServer(
-  userId: string,
-  capabilities: McpCapabilities,
-  audit: McpAuditSink | undefined,
+  { principal: { userId }, capabilities, codeMode = true, audit, principalHash }: McpRequestDependencies,
   nowMs: () => number,
   correlationId: string,
-  principalHash: string | undefined,
   onToolAudit: (outcome: McpAuditOutcome) => void,
 ): McpServer {
   const server = new McpServer(SERVER_INFO);
 
   async function execute(
-    tool: McpAuditToolName,
+    tool: McpToolName,
     action: (signal: AbortSignal) => Promise<unknown>,
     requestSignal: AbortSignal,
   ): Promise<CallToolResult> {
@@ -173,21 +160,22 @@ function createServer(
     }
   }
 
-  server.registerTool(
-    MCP_EXEC_TOOL_CONTRACT.name,
-    {
-      title: MCP_EXEC_TOOL_CONTRACT.title,
-      description: MCP_EXEC_TOOL_CONTRACT.description,
-      inputSchema: MCP_EXEC_TOOL_CONTRACT.inputSchema,
-      annotations: MCP_EXEC_ANNOTATIONS,
-    },
-    ({ command }, ctx) =>
+  if (codeMode) {
+    const { name, ...definition } = MCP_EXEC_TOOL_CONTRACT;
+    server.registerTool(name, definition, ({ command }, ctx) =>
       execute(
         auditToolForExecCommand(command),
         (signal) => executeExecCommand(command, dispatchOperation, signal),
         ctx.mcpReq.signal,
       ),
-  );
+    );
+  } else {
+    for (const { name, ...definition } of MCP_OPERATION_CONTRACTS) {
+      server.registerTool(name, definition, (input, ctx) =>
+        execute(name, (signal) => dispatchOperation(name, input, signal), ctx.mcpReq.signal),
+      );
+    }
+  }
 
   return server;
 }
@@ -304,7 +292,6 @@ export async function handleMcpRequest(
   const nowMs = dependencies.nowMs ?? Date.now;
   const startedAt = nowMs();
   const correlationId = (dependencies.correlationId ?? (() => crypto.randomUUID()))();
-  const userId = dependencies.principal.userId;
   let outcome: McpAuditOutcome = "internal_error";
   let errorClass: McpAuditErrorClass | undefined;
   let response: Response | undefined;
@@ -343,12 +330,9 @@ export async function handleMcpRequest(
     const handler = createMcpHandler(
       () =>
         createServer(
-          userId,
-          dependencies.capabilities,
-          dependencies.audit,
+          dependencies,
           nowMs,
           correlationId,
-          dependencies.principalHash,
           (toolOutcome) => { toolAuditOutcome = toolOutcome; },
         ),
       {

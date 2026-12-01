@@ -11,8 +11,8 @@ Astro application, and authenticated remote MCP server.
   and CSRF protection for authenticated writes.
 - Optional Cloudflare Access identity linking and browser session bootstrap.
 - A stateless Streamable HTTP MCP server using SDK v2 and the Cloudflare Agents
-  handler. Clients can discover `exec` and run the allowlisted `get_user_profile`
-  operation by default.
+  handler. Code mode exposes `exec` by default. Set `MCP_CODE_MODE = false` in
+  the root `wrangler.toml` to expose operations such as `get_user_profile` directly.
 - Account-scoped MCP connection controls, bounded requests/results, timeouts,
   and audit events that omit arguments, results, and raw identities.
 - Static Astro pages with Tailwind CSS and TypeScript for sign-in, account settings, and a PWA app shell.
@@ -78,8 +78,9 @@ clients** for Codex. [Hosted callback rules](docs/mcp-oauth-callbacks.md) · [Ma
    ```
 
 3. Complete the browser sign-in. To start sign-in manually, run
-   `codex mcp login app`. In Codex, ask it to call the app's `exec` tool with
-   `{"command":"call get_user_profile {}"}`. It returns your app username.
+   `codex mcp login app`. To read your app username in the default mode, call
+   `exec` with `{"command":"call get_user_profile {}"}`. With code mode disabled,
+   call `get_user_profile` with `{}`.
 
 Browser and MCP share a hostname and Access audience by default. If you set
 `MCP_ORIGIN`, use `<MCP_ORIGIN>/mcp` as the server URL.
@@ -91,8 +92,7 @@ Browser and MCP share a hostname and Access audience by default. If you set
    `/mcp` URL, and choose **OAuth** with dynamic client registration. The
    Terraform defaults cover both the shared redirect and the URL ChatGPT assigns
    to an individual connection. [ChatGPT plugin setup](https://developers.openai.com/api/docs/guides/custom-mcp-server#how-to-use)
-3. Install the plugin, sign in through Access, and ask ChatGPT to run
-   `call get_user_profile {}` with its `exec` tool.
+3. Install the plugin, sign in through Access, and ask ChatGPT for your app username.
 
 If an existing deployment reports `Redirect URI not allowed by application configuration`,
 add `https://chatgpt.com/connector/oauth/*` to its custom allowlist or allow
@@ -108,7 +108,7 @@ pnpm run dev:mcp
 Connect a Streamable HTTP client to **http://127.0.0.1:8788/mcp**. This separate local
 entrypoint returns synthetic data and has no database. It is not used by `deploy`.
 
-The single `exec` tool accepts commands such as:
+By default, the `exec` tool accepts the following commands.
 
 ```text
 tools
@@ -118,7 +118,9 @@ schema get_user_profile
 call get_user_profile {}
 ```
 
-Both the local fixture and the hosted Worker register the same tool catalog.
+To try direct tools, start the fixture with `pnpm run dev:mcp --var MCP_CODE_MODE:false`
+and call `get_user_profile` with `{}`.
+[MCP tool modes](docs/access-and-mcp.md#mcp-tool-modes) ·
 [Adding an MCP operation](docs/access-and-mcp.md#add-an-mcp-operation)
 
 ## Verify
