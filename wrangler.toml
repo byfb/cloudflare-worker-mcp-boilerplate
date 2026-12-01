@@ -26,5 +26,9 @@ migrations_dir = "apps/worker/migrations"
 [observability]
 enabled = true
 
+[vars]
+# Set to false to expose each MCP operation as an individual tool.
+MCP_CODE_MODE = true
+
 # Set JWT_SECRET through `wrangler secret put JWT_SECRET` for deployment.
 # Optional Access/MCP variables are documented in docs/access-and-mcp.md.

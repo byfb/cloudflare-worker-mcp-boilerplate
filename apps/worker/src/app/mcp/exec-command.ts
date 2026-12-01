@@ -4,8 +4,8 @@ import {
   MCP_MAX_EXEC_SEARCH_BYTES,
   MCP_OPERATION_CONTRACTS,
   MCP_OPERATION_NAMES,
-  type McpAuditToolName,
   type McpOperationName,
+  type McpToolName,
 } from "./contracts";
 import { McpExecCommandError } from "./tool-result";
 
@@ -193,13 +193,11 @@ async function callResult(
 }
 
 /** Attribute calls to a known inner operation without retaining command text. */
-export function auditToolForExecCommand(command: string): McpAuditToolName {
+export function auditToolForExecCommand(command: string): McpToolName {
   const parsed = commandParts(command);
   if (parsed.verb !== "call") return "exec";
   const inner = commandParts(parsed.rest).verb;
-  return (MCP_OPERATION_NAMES as readonly string[]).includes(inner)
-    ? inner as McpOperationName
-    : "exec";
+  return MCP_OPERATION_NAMES.find((name) => name === inner) ?? "exec";
 }
 
 /** Execute the closed command grammar over the supplied typed operation dispatcher. */

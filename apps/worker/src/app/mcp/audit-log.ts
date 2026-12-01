@@ -4,7 +4,7 @@ import type {
   McpAuditSink,
   McpAuditOutcome,
 } from "./types";
-import { MCP_OPERATION_NAMES, MCP_TOOL_NAMES } from "./contracts";
+import { MCP_TOOL_NAMES } from "./contracts";
 
 const MCP_PRINCIPAL_HASH_DOMAIN = "worker-mcp:principal:v1\0";
 const SHA256_HASH = /^sha256:[0-9a-f]{64}$/;
@@ -21,7 +21,7 @@ const AUDIT_ERROR_CLASSES = new Set<McpAuditErrorClass>([
   "transport_rejected",
   "internal_error",
 ]);
-const AUDIT_TOOLS = new Set<string>([...MCP_TOOL_NAMES, ...MCP_OPERATION_NAMES]);
+const AUDIT_TOOLS = new Set<string>(MCP_TOOL_NAMES);
 
 export type McpAuditLogger = (line: string) => void;
 

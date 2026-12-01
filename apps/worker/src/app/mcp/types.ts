@@ -3,7 +3,7 @@ import type {
   McpConnectionActivity,
 } from "../../modules/account/public/mcp-connections";
 import type { AccountProfileReadCapability } from "../../modules/account/public/profile";
-import type { McpAuditToolName } from "./contracts";
+import type { McpToolName } from "./contracts";
 
 /** Minimal identity admitted into the MCP adapter after Access verification. */
 export interface McpPrincipal {
@@ -42,7 +42,7 @@ export type McpAuditErrorClass =
 export interface McpAuditEvent {
   readonly correlationId: string;
   readonly method: "tools/call" | "protocol";
-  readonly tool?: McpAuditToolName;
+  readonly tool?: McpToolName;
   readonly principalHash?: string;
   readonly outcome: McpAuditOutcome;
   readonly errorClass?: McpAuditErrorClass;
@@ -56,6 +56,7 @@ export interface McpAuditSink {
 export interface McpRequestDependencies {
   readonly principal: McpPrincipal;
   readonly capabilities: McpCapabilities;
+  readonly codeMode?: boolean;
   /** Account-owned cooperative connection gate, evaluated before MCP work. */
   readonly authorizeConnection: (
     client: McpClientInfo | undefined,

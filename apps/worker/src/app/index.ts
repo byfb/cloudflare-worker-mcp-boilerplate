@@ -51,8 +51,9 @@ import {
   type McpRequestDependencies,
 } from "./mcp/server";
 import { createMcpAuditSink, hashMcpPrincipal } from "./mcp/audit-log";
+import { mcpCodeModeEnabled, type McpWorkerEnv } from "./mcp-config";
 
-export interface WorkerEnv extends JwtEnv, AccessWorkerEnv {
+export interface WorkerEnv extends JwtEnv, AccessWorkerEnv, McpWorkerEnv {
   DB?: D1Database;
 }
 
@@ -300,12 +301,14 @@ async function handleExactMcpRequest(
       return privateNoStore(transportRejection);
     }
 
+    const codeMode = mcpCodeModeEnabled(env);
     if (request.method.toUpperCase() === "OPTIONS") {
       handlerInvoked = true;
       return privateNoStore(
         await mcpHandler(request, {
           principal: { userId: "preflight-only" },
           capabilities: MCP_PREFLIGHT_CAPABILITIES,
+          codeMode,
           authorizeConnection: authorizePreflightConnection,
           transport,
           audit,
@@ -327,6 +330,7 @@ async function handleExactMcpRequest(
     const response = await mcpHandler(request, {
       principal: { userId },
       capabilities,
+      codeMode,
       authorizeConnection: (client, activity) =>
         mcpConnections.authorize(userId, client, activity),
       transport,
